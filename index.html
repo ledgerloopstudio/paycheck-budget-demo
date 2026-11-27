@@ -125,7 +125,13 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 input[type=checkbox]{width:19px;height:19px;accent-color:var(--primary);cursor:pointer}
 .row-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .row-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
-@media(max-width:640px){.row-2,.row-3{grid-template-columns:1fr}}
+@media(max-width:640px){.row-2,.row-3{grid-template-columns:1fr}
+/* Mobile overflow fix (2026-11-27): at 390px the theme pill group (4 nowrap
+   buttons, ~412px min-content) forced document scrollWidth to 434px, and the
+   7 nav tabs were cut off. Let pill groups and nav tabs wrap so everything
+   fits the viewport. Desktop unchanged. */
+.ctl-group{flex-wrap:wrap}
+.nav-inner{flex-wrap:wrap;overflow-x:visible}}
 /* ============ TABLES ============ */
 .tbl-wrap{overflow-x:auto;border:var(--hair);border-radius:var(--radius-s);margin-top:12px}
 table.tbl{width:100%;border-collapse:collapse;font-family:var(--font-ui);font-size:13.5px;min-width:560px}
