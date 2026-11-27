@@ -380,6 +380,7 @@ table.tbl{width:100%;border-collapse:collapse;font-family:var(--font-ui);font-si
         <div><label class="f-label">Type</label><select id="goalType"><option value="savings">💰 Savings</option><option value="debt">🔥 Debt payoff</option></select></div>
         <div><label class="f-label">Target amount</label><input type="number" id="goalTarget" min="0" step="0.01" placeholder="0.00"></div>
       </div>
+      <div id="goalAprWrap" style="display:none"><label class="f-label">Interest rate (APR %) — debts only</label><input type="number" id="goalApr" min="0" step="0.01" placeholder="e.g. 24.99"></div>
       <div class="btn-row"><button class="btn btn-primary" id="btnAddGoal">＋ Add Goal</button></div>
     </div>
     <div class="card">
@@ -393,6 +394,20 @@ table.tbl{width:100%;border-collapse:collapse;font-family:var(--font-ui);font-si
   <div class="card" style="margin-top:18px">
     <h2>Your Goals</h2>
     <div id="goalList"></div>
+  </div>
+  <div class="card" style="margin-top:18px">
+    <h2>Debt Payoff Method</h2>
+    <p class="card-sub">Snowball or avalanche — pick one and the app orders your debts for you. The first debt in line gets your per-paycheck debt amount.</p>
+    <div class="btn-row" style="margin-bottom:10px">
+      <button class="btn" id="btnSnowball">☃️ Snowball — smallest balance first</button>
+      <button class="btn" id="btnAvalanche">🏔️ Avalanche — highest interest first</button>
+    </div>
+    <div id="debtMethodNote" style="font-family:var(--font-ui);font-size:13.5px;color:var(--ink-soft);line-height:1.6;margin-bottom:10px"></div>
+    <div id="debtOrderList"></div>
+    <div class="divider"></div>
+    <div><label class="f-label">Set aside per paycheck for debt payoff ($)</label><input type="number" id="debtPerCheckInput" min="0" step="0.01" placeholder="0.00"></div>
+    <div class="btn-row"><button class="btn btn-primary" id="btnSaveDebt">💾 Save Debt Plan</button></div>
+    <div class="note">This amount comes out of every paycheck <strong>before</strong> Safe to Spend is calculated — the same way sinking funds do. It is sent to the first debt in the payoff order above.</div>
   </div>
 </section>
 
@@ -464,7 +479,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 
 function demoState() {
   return {
-    settings: { frequency: 'biweekly', anchorDate: '2026-10-02', payAmount: 1850, variablePay: 'fixed', theme: 'daybreak', font: 'serif' },
+    settings: { frequency: 'biweekly', anchorDate: '2026-11-13', payAmount: 1850, variablePay: 'fixed', theme: 'daybreak', font: 'serif', debtMethod: 'snowball', debtPerCheck: 0 },
     payOverrides: {},   // paycheckId -> custom amount
     paidBills: {},       // paycheckId -> { billId: true }
     otherSpent: {},      // paycheckId -> amount spent outside bills
@@ -484,7 +499,8 @@ function demoState() {
     ],
     goals: [
       {id: uid(), name: 'Emergency fund', type: 'savings', target: 2000, saved: 450},
-      {id: uid(), name: 'Credit card payoff', type: 'debt', target: 3200, saved: 800}
+      {id: uid(), name: 'Credit card payoff', type: 'debt', target: 3200, saved: 800, apr: 24.99},
+      {id: uid(), name: 'Store card', type: 'debt', target: 600, saved: 150, apr: 18.99}
     ]
   };
 }
@@ -630,7 +646,7 @@ function renderDashboard() {
   const { cur, nxt } = currentPeriod(PAYCHECKS);
   const amt = pcAmount(cur), billsT = billsTotalFor(cur.id, ASSIGN);
   const fundsT = fundsPerCheck();
-  const planned = amt - billsT - fundsT;
+  const planned = amt - billsT - fundsT - debtPerCheck();
   const actual = actualFor(cur.id, ASSIGN);
   const actualLeft = amt - actual - fundsT;
   const pm = paidMap(cur.id);
@@ -646,7 +662,7 @@ function renderDashboard() {
     <div class="kpi" style="--kpi-accent:var(--accent)"><div class="kpi-label">Bills this check</div>
       <div class="kpi-value">${money(billsT)}</div>
       <div class="kpi-sub">${assigned.length} bills assigned</div></div>
-    <div class="kpi" style="--kpi-accent:var(--primary)"><div class="kpi-label">Planned leftover</div>
+    <div class="kpi" style="--kpi-accent:var(--primary)"><div class="kpi-label">Safe to Spend</div>
       <div class="kpi-value" style="color:${planned >= 0 ? 'var(--good)' : 'var(--bad)'}">${money(planned)}</div>
       <div class="kpi-sub">${planned >= 0 ? 'On track — direct it below' : 'Short! See the playbook'}</div></div>
     <div class="kpi" style="--kpi-accent:var(--warn)"><div class="kpi-label">Next payday</div>
@@ -660,7 +676,7 @@ function renderDashboard() {
   assigned.forEach(b => { cats[b.category || 'Other'] = (cats[b.category || 'Other'] || 0) + Number(b.amount); });
   const segs = Object.entries(cats).map(([k, v]) => ({label: k, value: v}));
   if (fundsT > 0) segs.push({label: 'Sinking funds', value: fundsT});
-  if (planned > 0) segs.push({label: 'Leftover', value: planned});
+  if (planned > 0) segs.push({label: 'Safe to spend', value: planned});
   $('#dashDonut').innerHTML = donutSVG(segs, amt);
   const palette = ['var(--chart-1)','var(--chart-2)','var(--chart-3)','var(--chart-4)','var(--chart-5)','var(--chart-6)'];
   $('#dashAllocList').innerHTML = segs.map((s, i) =>
@@ -714,7 +730,7 @@ function renderDashboard() {
       <div class="kpi-value" style="color:var(--good)">${money(avail)}</div></div>
     <p style="font-family:var(--font-ui);font-size:13.5px;color:var(--ink-soft);margin-bottom:6px">Send it to a goal or fund — every dollar gets a job <em>this paycheck</em>, not "someday".</p>
     <div class="btn-row"><button class="btn btn-accent" onclick="goView('goals')">⚡ Allocate surplus</button></div>
-    ${planned < 0 ? `<div class="note"><strong>⚠️ This check is short by ${money(-planned)}.</strong> Open the <em>Paycheck Budgeting Playbook</em> (in your download) — "What to do when a paycheck is short" — before you spend anything.</div>` : ''}`;
+    ${planned < 0 ? `<div class="note"><strong>⚠️ This check is short by ${money(-planned)}.</strong> Open the <em>User Guide</em> (in your download) — "What to do when a paycheck is short" — before you spend anything.</div>` : ''}`;
 }
 function freqName() {
   return {weekly: 'Weekly pay', biweekly: 'Biweekly pay', semimonthly: 'Semimonthly pay', monthly: 'Monthly pay'}[S.settings.frequency] || '';
@@ -762,7 +778,7 @@ function renderPaychecks() {
   const list = PAYCHECKS.filter(p => p.date >= addDays(today, -14)).slice(0, 12);
   $('#paycheckList').innerHTML = list.map(p => {
     const amt = pcAmount(p), bills = ASSIGN.map[p.id] || [];
-    const bt = billsTotalFor(p.id, ASSIGN), left = amt - bt - fundsPerCheck();
+    const bt = billsTotalFor(p.id, ASSIGN), left = amt - bt - fundsPerCheck() - debtPerCheck();
     const pm = paidMap(p.id);
     const isCur = currentPeriod(PAYCHECKS).cur.id === p.id;
     const rows = bills.map(b => `
@@ -783,7 +799,7 @@ function renderPaychecks() {
       <div class="row-3" style="margin:10px 0">
         <div class="kpi" style="padding:12px 16px"><div class="kpi-label">Bills assigned</div><div class="kpi-value" style="font-size:22px">${money(bt)}</div></div>
         <div class="kpi" style="padding:12px 16px"><div class="kpi-label">Funds / check</div><div class="kpi-value" style="font-size:22px">${money(fundsPerCheck())}</div></div>
-        <div class="kpi" style="padding:12px 16px"><div class="kpi-label">Leftover</div><div class="kpi-value" style="font-size:22px;color:${left >= 0 ? 'var(--good)' : 'var(--bad)'}">${money(left)}</div></div>
+        <div class="kpi" style="padding:12px 16px"><div class="kpi-label">Safe to Spend</div><div class="kpi-value" style="font-size:22px;color:${left >= 0 ? 'var(--good)' : 'var(--bad)'}">${money(left)}</div></div>
       </div>
       ${rows || '<div class="empty">No bills assigned to this check.</div>'}
       <div class="alloc-row"><span style="color:var(--ink-faint);font-size:13px">Other spending this period:</span>
@@ -903,6 +919,20 @@ function checksPerYear() {
   return {weekly: 52, biweekly: 26, semimonthly: 24, monthly: 12}[S.settings.frequency] || 26;
 }
 
+/* ================= DEBT PAYOFF: snowball & avalanche ================= */
+function debtGoals() { return S.goals.filter(g => g.type === 'debt'); }
+function debtRemaining(g) { return Math.max(0, Number(g.target || 0) - Number(g.saved || 0)); }
+function debtMethod() { return S.settings.debtMethod || 'snowball'; }
+function debtPerCheck() { return Number(S.settings.debtPerCheck || 0); }
+/* Payoff order: snowball = smallest remaining balance first;
+   avalanche = highest APR first (ties broken by smaller balance). */
+function debtOrder() {
+  const list = debtGoals().filter(g => debtRemaining(g) > 0).slice();
+  if (debtMethod() === 'avalanche') list.sort((a, b) => (Number(b.apr || 0) - Number(a.apr || 0)) || (debtRemaining(a) - debtRemaining(b)));
+  else list.sort((a, b) => (debtRemaining(a) - debtRemaining(b)) || (Number(b.apr || 0) - Number(a.apr || 0)));
+  return list;
+}
+
 /* ================= RENDER: goals ================= */
 function renderGoals() {
   $('#goalList').innerHTML = S.goals.map(g => {
@@ -910,7 +940,7 @@ function renderGoals() {
     return `<div style="border-bottom:1px solid var(--line-soft);padding:14px 0">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <div style="flex:1;min-width:150px"><div style="font-weight:700;font-family:var(--font-ui)">${g.type === 'debt' ? '🔥' : '💰'} ${esc(g.name)}</div>
-        <div style="font-size:12.5px;color:var(--ink-faint);font-family:var(--font-ui)">${money(g.saved)} of ${money(g.target)} · ${money(Math.max(0, g.target - g.saved))} to go</div></div>
+        <div style="font-size:12.5px;color:var(--ink-faint);font-family:var(--font-ui)">${money(g.saved)} of ${money(g.target)} · ${money(Math.max(0, g.target - g.saved))} to go${g.type === 'debt' ? ' · APR ' + Number(g.apr || 0).toFixed(2) + '%' : ''}</div></div>
         <button class="btn btn-sm" data-goal-add="${g.id}">＋ Add progress</button>
         <button class="btn btn-sm btn-danger" data-goal-del="${g.id}">✕</button>
       </div>
@@ -937,6 +967,25 @@ function renderGoals() {
     S.funds.map(f => `<div class="alloc-row"><input type="number" min="0" step="0.01" placeholder="0.00" data-alloc-fund="${f.id}" style="max-width:120px"><span>→ 🏦 ${esc(f.name)}</span></div>`).join('') +
     S.goals.map(g => `<div class="alloc-row"><input type="number" min="0" step="0.01" placeholder="0.00" data-alloc-goal="${g.id}" style="max-width:120px"><span>→ ${g.type === 'debt' ? '🔥' : '💰'} ${esc(g.name)}</span></div>`).join('')
     || '<div class="empty">Add a fund or goal first.</div>';
+  // debt payoff method + order
+  const dm = debtMethod();
+  const sb = $('#btnSnowball'), av = $('#btnAvalanche');
+  if (sb && av) {
+    sb.classList.toggle('btn-primary', dm === 'snowball');
+    av.classList.toggle('btn-primary', dm === 'avalanche');
+    $('#debtMethodNote').innerHTML = dm === 'snowball'
+      ? '<strong>Snowball:</strong> attack the <strong>smallest remaining balance</strong> first. Quick wins keep you going — every debt you clear frees its minimum payment for the next one.'
+      : '<strong>Avalanche:</strong> attack the <strong>highest interest rate</strong> first. It saves the most interest over time — the maths-optimal order.';
+    const order = debtOrder();
+    $('#debtOrderList').innerHTML = order.length ? order.map((g, i) =>
+      `<div class="bill-item"><span class="pill ${i === 0 ? 'pill-info' : 'pill-neutral'}">#${i + 1}</span>
+       <div class="bill-main"><div class="bill-name">${i === 0 ? '👉 ' : ''}${esc(g.name)}</div>
+       <div class="bill-meta">${money(debtRemaining(g))} left of ${money(g.target)} · APR ${Number(g.apr || 0).toFixed(2)}%</div></div>
+       <div class="bill-amt">${money(debtRemaining(g))}</div></div>`).join('')
+      : '<div class="empty">No open debts — add a debt goal above to see your payoff order.</div>';
+    const dpc = $('#debtPerCheckInput');
+    if (dpc && document.activeElement !== dpc) dpc.value = debtPerCheck() || '';
+  }
 }
 
 /* ================= RENDER: setup ================= */
@@ -1002,11 +1051,17 @@ $('#btnAddFund').addEventListener('click', () => {
   save(); refresh(); $('#fundName').value = ''; $('#fundTarget').value = ''; $('#fundPer').value = '';
   toast('Sinking fund added 🏦');
 });
+$('#goalType').addEventListener('change', () => {
+  $('#goalAprWrap').style.display = ($('#goalType').value === 'debt') ? '' : 'none';
+});
 $('#btnAddGoal').addEventListener('click', () => {
   const name = $('#goalName').value.trim();
   if (!name) { toast('Name the goal'); return; }
-  S.goals.push({id: uid(), name, type: $('#goalType').value, target: Number($('#goalTarget').value || 0), saved: 0});
-  save(); refresh(); $('#goalName').value = ''; $('#goalTarget').value = '';
+  const gtype = $('#goalType').value;
+  const g = {id: uid(), name, type: gtype, target: Number($('#goalTarget').value || 0), saved: 0};
+  if (gtype === 'debt') g.apr = Number($('#goalApr').value || 0);
+  S.goals.push(g);
+  save(); refresh(); $('#goalName').value = ''; $('#goalTarget').value = ''; $('#goalApr').value = '';
   toast('Goal added 🎯');
 });
 $('#btnAllocate').addEventListener('click', () => {
@@ -1028,6 +1083,19 @@ $('#btnAllocate').addEventListener('click', () => {
   $('#allocAmt').value = '';
   if (moved > 0) { save(); refresh(); toast(money(moved) + ' put to work ⚡'); }
   else toast('Enter amounts next to a fund or goal first');
+});
+
+/* debt payoff method */
+$('#btnSnowball').addEventListener('click', () => {
+  S.settings.debtMethod = 'snowball'; save(); refresh(); toast('Snowball method — smallest balance first ☃️');
+});
+$('#btnAvalanche').addEventListener('click', () => {
+  S.settings.debtMethod = 'avalanche'; save(); refresh(); toast('Avalanche method — highest interest first 🏔️');
+});
+$('#btnSaveDebt').addEventListener('click', () => {
+  const v = Number($('#debtPerCheckInput').value || 0);
+  S.settings.debtPerCheck = v >= 0 ? v : 0;
+  save(); refresh(); toast('Debt plan saved — ' + money(S.settings.debtPerCheck) + ' per paycheck 💪');
 });
 
 /* setup form */
@@ -1116,15 +1184,13 @@ refresh();
   var DEMO_MSG = "Demo limit reached (10 entries). Get the full version on Etsy for unlimited entries!";
   var addCount = 0;
   function isAddButton(el){
-    if (!el || !el.textContent) return false;
-    var t = el.textContent.trim().toLowerCase();
-    if (t.indexOf('theme') > -1 || t.indexOf('font') > -1 || t.indexOf('mode') > -1) return false;
-    var addWords = ['add', 'save', 'create'];
-    for (var i = 0; i < addWords.length; i++){
-      if (t === addWords[i] || t.indexOf(addWords[i]+' ') === 0) return true;
-    }
-    if (t === '+') return true;
-    return false;
+    // Match the entry-creating buttons by id. (The old text match never
+    // fired: the labels start with a fullwidth plus, so the 10-entry cap
+    // did not stop adds. Only bills, funds and goals count as entries;
+    // saving settings, allocating money and logging contributions do not.)
+    if (!el) return false;
+    var id = el.id || '';
+    return id === 'btnAddBill' || id === 'btnAddFund' || id === 'btnAddGoal';
   }
   function showMsg(){
     try { if (typeof toast === 'function') toast(DEMO_MSG); else alert(DEMO_MSG); }
